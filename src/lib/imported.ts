@@ -1,4 +1,5 @@
 import type { Draft } from "./draft.ts";
+import { nutritionFrom, type FoundNutrition } from "./nutrition.ts";
 import type { Ingredient } from "./types.ts";
 import { convertImported, showAmount, type IngredientKind } from "./units.ts";
 
@@ -19,6 +20,7 @@ export interface ImportedRecipe {
   steps: string[];
   source: string;
   unclear: string[];
+  nutrition?: FoundNutrition | null;
 }
 
 export function draftFromImport(recipe: ImportedRecipe): Draft {
@@ -38,6 +40,7 @@ export function draftFromImport(recipe: ImportedRecipe): Draft {
   });
   const notes = [...recipe.unclear];
   if (!recipe.portions) notes.push("The number of portions wasn't given, so it's set to 4.");
+  const portions = Math.min(999, Math.max(1, Math.round(recipe.portions ?? 4)));
   return {
     imported: true,
     notes,
@@ -46,10 +49,11 @@ export function draftFromImport(recipe: ImportedRecipe): Draft {
       name: recipe.name.trim(),
       foodTypes: recipe.food_types,
       mealTags: recipe.meal_tags,
-      portions: Math.min(999, Math.max(1, Math.round(recipe.portions ?? 4))),
+      portions,
       ingredients,
       steps: recipe.steps.map((s) => s.trim()).filter(Boolean),
       source: recipe.source.trim(),
+      nutrition: recipe.nutrition ? nutritionFrom(recipe.nutrition, portions) : null,
     },
   };
 }

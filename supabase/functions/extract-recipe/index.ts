@@ -1,8 +1,9 @@
-// Reads a recipe from photos, a web address or pasted text. Runs on Supabase so
+// Reads a recipe from photos, a web address or pasted text, and works out nutrition. Runs on Supabase so
 // that the Gemini key never reaches the browser.
 import { explain, readFailure, type Failure } from "./gemini.ts";
+import { estimated, printed } from "./nutrition.ts";
 import { pageText, publicUrl, recipeData } from "./page.ts";
-import { PROMPT, SCHEMA } from "./prompt.ts";
+import { ESTIMATE_PROMPT, ESTIMATE_SCHEMA, LABEL_PROMPT, LABEL_SCHEMA, PROMPT, SCHEMA } from "./prompt.ts";
 
 const GEMINI = Deno.env.get("GEMINI_URL") ?? "https://generativelanguage.googleapis.com";
 const MODELS = (Deno.env.get("GEMINI_MODELS") ?? "gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite").split(",");
@@ -97,13 +98,13 @@ async function readPage(address: string): Promise<{ text: string; url: string }>
 
 type Part = { text: string } | { inlineData: { mimeType: string; data: string } };
 
-async function askGemini(parts: Part[]): Promise<Record<string, unknown>> {
+async function askGemini(parts: Part[], prompt = PROMPT, schema: unknown = SCHEMA): Promise<Record<string, unknown>> {
   const key = Deno.env.get("GEMINI_API_KEY");
   if (!key) throw new Problem(503, "no_key", "Reading recipes isn't set up yet: the Gemini key is missing.");
   const body = JSON.stringify({
-    systemInstruction: { parts: [{ text: PROMPT }] },
+    systemInstruction: { parts: [{ text: prompt }] },
     contents: [{ role: "user", parts }],
-    generationConfig: { responseMimeType: "application/json", responseJsonSchema: SCHEMA },
+    generationConfig: { responseMimeType: "application/json", responseJsonSchema: schema },
   });
   const stopAt = Date.now() + TIME_FOR_GEMINI;
   let failures: Failure[] = [];
@@ -160,12 +161,15 @@ async function handle(req: Request): Promise<Response> {
   if (!(await isMember(req))) throw new Problem(403, "not_member", "Sign in again to add recipes this way.");
   const bytes = await readLimited(req.body, MAX_BODY);
   if (!bytes) throw new Problem(413, "too_big", "Those photos are too large together. Use fewer pages.");
-  let input: { images?: unknown; url?: unknown; text?: unknown };
+  let input: { images?: unknown; url?: unknown; text?: unknown; ingredients?: unknown; label?: unknown };
   try {
     input = JSON.parse(new TextDecoder().decode(bytes)) ?? {};
   } catch {
     throw new Problem(400, "bad_request", "Nothing to read was sent.");
   }
+
+  if (Array.isArray(input.ingredients)) return reply(200, { nutrition: await estimate(input.ingredients) });
+  if (typeof input.label === "string" && input.label) return reply(200, { nutrition: await readLabel(input.label) });
 
   let parts: Part[];
   let source = "";
@@ -181,14 +185,34 @@ async function handle(req: Request): Promise<Response> {
     throw new Problem(400, "bad_request", "Nothing to read was sent.");
   }
 
-  const { found, ...recipe } = await askGemini(parts);
+  const { found, printed_nutrition, ingredient_nutrition, ...recipe } = await askGemini(parts);
   if (!found || !Array.isArray(recipe.ingredients) || recipe.ingredients.length === 0) {
     const message = input.images
       ? "No recipe was found in that photo. Try again in good light with the whole page in view."
       : source ? UNREADABLE : "No recipe was found in that text. Include the ingredients and the steps.";
     throw new Problem(422, source ? "unreadable" : "not_found", message);
   }
-  return reply(200, { recipe: { ...recipe, source: source || recipe.source } });
+  // A recipe is still worth having when its nutrition can't be worked out.
+  const nutrition = printed(printed_nutrition) ?? estimated(ingredient_nutrition, recipe.ingredients.length);
+  return reply(200, { recipe: { ...recipe, source: source || recipe.source, nutrition } });
+}
+
+async function estimate(ingredients: unknown[]) {
+  if (!ingredients.length || ingredients.length > 100 || !ingredients.every((i) => typeof i === "string" && i.trim() && i.length <= 600)) {
+    throw new Problem(400, "bad_request", "Add the ingredients first, then estimate the nutrition.");
+  }
+  const list = ingredients.map((line, i) => `${i + 1}. ${line}`).join("\n");
+  const answer = await askGemini([{ text: `Ingredients:\n\n${list}` }], ESTIMATE_PROMPT, ESTIMATE_SCHEMA);
+  const nutrition = estimated(answer.ingredient_nutrition, ingredients.length);
+  if (!nutrition) throw new Problem(502, "failed", "The nutrition couldn't be worked out this time. Try again.");
+  return nutrition;
+}
+
+async function readLabel(data: string) {
+  const answer = await askGemini([{ inlineData: { mimeType: "image/jpeg", data } }], LABEL_PROMPT, LABEL_SCHEMA);
+  const nutrition = printed(answer.printed_nutrition);
+  if (!nutrition) throw new Problem(422, "not_found", "No nutrition facts for one serving were found in that photo. Try again in good light, up close.");
+  return nutrition;
 }
 
 Deno.serve(async (req) => {
