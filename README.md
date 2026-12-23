@@ -1,6 +1,8 @@
 # Our recipes
 
-A private recipe box for two people, built for a phone. The app is a static site on GitHub Pages. Recipes, photos and accounts are in Supabase, and Gemini reads scanned pages and websites.
+A private recipe box for two people, built for a phone: https://jrhill03.github.io/recipe-app/
+
+The app is a static site on GitHub Pages. Recipes, photos and accounts are in Supabase, and Gemini reads scanned pages and websites.
 
 This repository holds only code: no recipes, photos, email addresses or private keys.
 

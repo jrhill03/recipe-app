@@ -1,3 +1,6 @@
+# Local settings for `npx supabase start`. The GitHub integration also reads this
+# file to find the function below, but it leaves the live project's sign-in
+# settings alone.
 project_id = "recipe-app"
 
 [api]
