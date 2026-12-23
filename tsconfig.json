@@ -13,5 +13,5 @@
     "noEmit": true,
     "types": ["vite/client"]
   },
-  "include": ["src", "tests", "supabase/functions/extract-recipe/page.ts", "supabase/functions/extract-recipe/prompt.ts"]
+  "include": ["src", "tests", "supabase/functions/extract-recipe/page.ts", "supabase/functions/extract-recipe/gemini.ts", "supabase/functions/extract-recipe/prompt.ts"]
 }

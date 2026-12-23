@@ -167,3 +167,4 @@ form > .button { justify-self: start; }
 dialog { max-width: min(420px, calc(100vw - 32px)); border: 0; border-radius: 16px; padding: 22px; background: var(--bg); color: var(--ink); }
 dialog::backdrop { background: #0a0f1ab3; }
 dialog p { margin: 10px 0 20px; }
+.detail { white-space: pre-line; overflow-wrap: anywhere; }

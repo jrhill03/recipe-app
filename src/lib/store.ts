@@ -22,8 +22,11 @@ export interface Store {
 /** An error whose message is written for the person using the app. */
 export class AppError extends Error {
   readonly code: string;
-  constructor(message: string, code = "") {
+  /** Technical details, worth showing when someone has to report the problem. */
+  readonly detail: string;
+  constructor(message: string, code = "", detail = "") {
     super(message);
     this.code = code;
+    this.detail = detail;
   }
 }

@@ -1,10 +1,13 @@
 // Reads a recipe from photos, a web address or pasted text. Runs on Supabase so
 // that the Gemini key never reaches the browser.
+import { explain, readFailure, type Failure } from "./gemini.ts";
 import { pageText, publicUrl, recipeData } from "./page.ts";
 import { PROMPT, SCHEMA } from "./prompt.ts";
 
 const GEMINI = Deno.env.get("GEMINI_URL") ?? "https://generativelanguage.googleapis.com";
-const MODELS = (Deno.env.get("GEMINI_MODELS") ?? "gemini-3.8-flash,gemini-3.5-flash-lite").split(",");
+const MODELS = (Deno.env.get("GEMINI_MODELS") ?? "gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite").split(",");
+// Supabase stops a free function after 150 seconds.
+const TIME_FOR_GEMINI = 110_000;
 const MAX_BODY = 14_000_000;
 const MAX_PAGE = 4_000_000;
 const MAX_TEXT = 60_000;
@@ -16,7 +19,7 @@ const CORS = {
 };
 
 class Problem extends Error {
-  constructor(readonly status: number, readonly code: string, message: string) {
+  constructor(readonly status: number, readonly code: string, message: string, readonly detail?: string) {
     super(message);
   }
 }
@@ -102,34 +105,55 @@ async function askGemini(parts: Part[]): Promise<Record<string, unknown>> {
     contents: [{ role: "user", parts }],
     generationConfig: { responseMimeType: "application/json", responseJsonSchema: SCHEMA },
   });
-  let busy = false;
-  for (const model of MODELS) {
-    try {
-      const res = await fetch(`${GEMINI}/v1beta/models/${model}:generateContent`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-goog-api-key": key },
-        body,
-        signal: AbortSignal.timeout(60_000),
-      });
-      if (!res.ok) {
-        console.error(model, res.status, (await res.text()).slice(0, 500));
-        busy ||= res.status === 429 || res.status === 503;
+  const stopAt = Date.now() + TIME_FOR_GEMINI;
+  let failures: Failure[] = [];
+  let models = MODELS;
+  // A busy model often answers a few seconds later, so those get a second try.
+  for (const wait of [0, 4_000]) {
+    if (wait) {
+      models = failures.filter((f) => f.kind === "overloaded" || f.kind === "minute_limit").map((f) => f.model);
+      if (!models.length) break;
+      failures = failures.filter((f) => !models.includes(f.model));
+      await new Promise((done) => setTimeout(done, wait));
+    }
+    for (const model of models) {
+      const left = stopAt - Date.now();
+      if (left < 5_000) {
+        failures.push({ model, kind: "overloaded", detail: `${model}: no time left to try` });
         continue;
       }
-      const data = await res.json();
-      const candidate = data.candidates?.[0];
-      const text = (candidate?.content?.parts ?? [])
-        .filter((p: { thought?: boolean; text?: string }) => !p.thought && p.text)
-        .map((p: { text: string }) => p.text)
-        .join("");
-      if (candidate?.finishReason === "STOP" && text) return JSON.parse(text);
-      console.error(model, "no usable answer", candidate?.finishReason, data.promptFeedback);
-    } catch (error) {
-      console.error(model, error);
+      const result = await askModel(model, key, body, Math.min(left, 45_000));
+      if ("answer" in result) return result.answer;
+      console.error(result.failure.detail);
+      failures.push(result.failure);
     }
   }
-  if (busy) throw new Problem(429, "busy", "The free recipe reader is busy or has reached its limit for now. Try again later, or add the recipe by hand.");
-  throw new Problem(502, "failed", "The recipe couldn't be read this time. Try again, or add it by hand.");
+  const { status, code, message } = explain(failures);
+  throw new Problem(status, code, message, failures.map((f) => f.detail).join("\n"));
+}
+
+async function askModel(model: string, key: string, body: string, timeout: number): Promise<{ answer: Record<string, unknown> } | { failure: Failure }> {
+  try {
+    const res = await fetch(`${GEMINI}/v1beta/models/${model}:generateContent`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": key },
+      body,
+      signal: AbortSignal.timeout(timeout),
+    });
+    if (!res.ok) return { failure: readFailure(model, res.status, await res.text()) };
+    const data = await res.json();
+    const candidate = data.candidates?.[0];
+    const text = (candidate?.content?.parts ?? [])
+      .filter((p: { thought?: boolean; text?: string }) => !p.thought && p.text)
+      .map((p: { text: string }) => p.text)
+      .join("");
+    if (candidate?.finishReason === "STOP" && text) return { answer: JSON.parse(text) };
+    const reason = candidate?.finishReason ?? data.promptFeedback?.blockReason ?? "no answer";
+    return { failure: { model, kind: "blocked", detail: `${model}: stopped with ${reason}` } };
+  } catch (error) {
+    const slow = error instanceof DOMException && error.name === "TimeoutError";
+    return { failure: { model, kind: slow ? "overloaded" : "other", detail: `${model}: ${slow ? "took too long" : "answer couldn't be used"}` } };
+  }
 }
 
 async function handle(req: Request): Promise<Response> {
@@ -173,7 +197,7 @@ Deno.serve(async (req) => {
   try {
     return await handle(req);
   } catch (error) {
-    if (error instanceof Problem) return reply(error.status, { code: error.code, message: error.message });
+    if (error instanceof Problem) return reply(error.status, { code: error.code, message: error.message, detail: error.detail });
     console.error(error);
     return reply(500, { code: "failed", message: "Something went wrong while reading the recipe. Try again." });
   }

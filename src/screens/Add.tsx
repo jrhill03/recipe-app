@@ -8,6 +8,7 @@ import type { ImportRequest } from "../lib/types.ts";
 import { Icon, IconButton, PhotoButton, Problem } from "../ui/bits.tsx";
 
 const MAX_PAGES = 6;
+const NO_PROBLEM = { where: "", message: "", detail: "" };
 
 interface Page {
   blob: Blob;
@@ -20,14 +21,14 @@ export function Add({ kitchen }: { kitchen: Kitchen }) {
   const [text, setText] = useState("");
   const [pasting, setPasting] = useState(false);
   const [busy, setBusy] = useState<"" | "scan" | "site" | "text">("");
-  const [problem, setProblem] = useState({ where: "", message: "" });
+  const [problem, setProblem] = useState(NO_PROBLEM);
   const [unfinished, setUnfinished] = useState(() => loadDraft("new"));
 
   useEffect(() => () => pages.forEach((p) => URL.revokeObjectURL(p.url)), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const run = async (where: "scan" | "site" | "text", request: () => Promise<ImportRequest>) => {
     setBusy(where);
-    setProblem({ where: "", message: "" });
+    setProblem(NO_PROBLEM);
     try {
       const draft = draftFromImport(await kitchen.store.importRecipe(await request()));
       if (where === "text" && address.trim() && !draft.content.source) draft.content.source = address.trim();
@@ -37,14 +38,14 @@ export function Add({ kitchen }: { kitchen: Kitchen }) {
       location.replace("#new");
     } catch (e) {
       const error = e as AppError;
-      setProblem({ where: error.code === "unreadable" ? "text" : where, message: error.message });
+      setProblem({ where: error.code === "unreadable" ? "text" : where, message: error.message, detail: error.detail ?? "" });
       if (error.code === "unreadable") setPasting(true);
       setBusy("");
     }
   };
 
   const addPages = async (files: File[]) => {
-    setProblem({ where: "", message: "" });
+    setProblem(NO_PROBLEM);
     try {
       const room = files.slice(0, MAX_PAGES - pages.length);
       const added: Page[] = [];
@@ -53,13 +54,18 @@ export function Add({ kitchen }: { kitchen: Kitchen }) {
         added.push({ blob, url: URL.createObjectURL(blob) });
       }
       setPages((old) => [...old, ...added]);
-      if (room.length < files.length) setProblem({ where: "scan", message: `A recipe can have up to ${MAX_PAGES} pages, so the extra photos were left out.` });
+      if (room.length < files.length) setProblem({ where: "scan", message: `A recipe can have up to ${MAX_PAGES} pages, so the extra photos were left out.`, detail: "" });
     } catch (e) {
-      setProblem({ where: "scan", message: (e as Error).message });
+      setProblem({ where: "scan", message: (e as Error).message, detail: "" });
     }
   };
 
-  const problemFor = (where: string) => <Problem>{problem.where === where && problem.message}</Problem>;
+  const problemFor = (where: string) => problem.where === where && (
+    <>
+      <Problem>{problem.message}</Problem>
+      {problem.detail && <small className="detail">{problem.detail}</small>}
+    </>
+  );
   const full = pages.length >= MAX_PAGES;
 
   return (

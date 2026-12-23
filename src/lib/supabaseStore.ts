@@ -165,8 +165,8 @@ export function createSupabaseStore(): Store {
     async importRecipe(request) {
       const { data, error } = await db.functions.invoke<{ recipe: ImportedRecipe }>("extract-recipe", { body: request });
       if (error instanceof FunctionsHttpError) {
-        const body = (await error.context.json().catch(() => null)) as { message?: string; code?: string } | null;
-        throw new AppError(body?.message ?? "The recipe couldn't be read just now. Try again in a minute.", body?.code);
+        const body = (await error.context.json().catch(() => null)) as { message?: string; code?: string; detail?: string } | null;
+        throw new AppError(body?.message ?? "The recipe couldn't be read just now. Try again in a minute.", body?.code, body?.detail);
       }
       if (error || !data) throw new AppError("The recipe reader couldn't be reached. Check your internet connection and try again.");
       return data.recipe;
