@@ -1,0 +1,23 @@
+project_id = "recipe-app"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+major_version = 17
+
+[auth]
+enabled = true
+# Accounts are created by hand in the Supabase dashboard. The hosted project's
+# own "Allow new users to sign up" switch must be turned off there as well.
+enable_signup = false
+
+[functions.extract-recipe]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/extract-recipe/index.ts"
