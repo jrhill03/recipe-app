@@ -46,8 +46,8 @@ export function recipeData(html: string): string | null {
     try {
       const recipe = findRecipe(JSON.parse(body.trim().replace(/[\u0000-\u001f]+/g, " ")));
       if (!recipe?.recipeIngredient) continue;
-      const { name, recipeYield, recipeCuisine, recipeCategory, recipeIngredient, recipeInstructions } = recipe;
-      return JSON.stringify({ name, recipeYield, recipeCuisine, recipeCategory, recipeIngredient, recipeInstructions });
+      const { name, recipeYield, recipeCuisine, recipeCategory, recipeIngredient, recipeInstructions, nutrition } = recipe;
+      return JSON.stringify({ name, recipeYield, recipeCuisine, recipeCategory, recipeIngredient, recipeInstructions, nutrition });
     } catch { /* one broken block shouldn't stop the others */ }
   }
   return null;

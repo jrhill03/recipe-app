@@ -25,7 +25,8 @@ Only signed-in people whose email is in `members` can see or change anything.
 - `src/lib/units.ts`: scaling, kitchen fractions, and conversion to tsp, TBSP, cups, g and kg
 - `src/lib/search.ts`: search and ingredient ranking
 - `src/lib/supabaseStore.ts`: everything that talks to Supabase
-- `supabase/functions/extract-recipe`: turns photos, web pages and text into a recipe
+- `supabase/functions/extract-recipe`: turns photos, web pages and text into a recipe, and reads or estimates nutrition
+- `src/lib/nutrition.ts`: nutrition per portion. Estimates come from Gemini per ingredient and are added up in the function
 - `.github/workflows/keep-awake.yml`: a daily request so that the free database isn't paused
 
 Run `npm test` for the tests and `npm run build` for a production build.

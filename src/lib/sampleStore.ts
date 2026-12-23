@@ -1,6 +1,7 @@
 import type { ImportedRecipe } from "./imported.ts";
+import type { FoundNutrition } from "./nutrition.ts";
 import type { Store } from "./store.ts";
-import type { Ingredient, Recipe } from "./types.ts";
+import type { Ingredient, Nutrition, Recipe } from "./types.ts";
 import { parseAmount } from "./units.ts";
 
 /** "2 | cup | bean sprouts | rinsed" */
@@ -10,8 +11,8 @@ const ings = (text: string): Ingredient[] =>
     return { ...parseAmount(amount)!, unit, item, note };
   });
 
-const make = (id: string, name: string, foodTypes: string[], mealTags: string[], portions: number, ingredients: string, steps: string[], source = ""): Recipe => ({
-  id, name, foodTypes, mealTags, portions, ingredients: ings(ingredients), steps, source, photoPath: null, updatedAt: "",
+const make = (id: string, name: string, foodTypes: string[], mealTags: string[], portions: number, ingredients: string, steps: string[], nutrition: Nutrition | null = null, source = ""): Recipe => ({
+  id, name, foodTypes, mealTags, portions, ingredients: ings(ingredients), steps, source, nutrition, photoPath: null, updatedAt: "",
 });
 
 const RECIPES: Recipe[] = [
@@ -30,7 +31,7 @@ const RECIPES: Recipe[] = [
     "Stir the fish sauce, tamarind and sugar together until the sugar dissolves.",
     "Fry the chicken over high heat until browned and cooked through, about 6 minutes.",
     "Push the chicken aside, scramble the eggs in the space, then add the noodles and sauce.",
-    "Toss for 2 minutes, fold in the bean sprouts, and serve with peanuts and lime."]),
+    "Toss for 2 minutes, fold in the bean sprouts, and serve with peanuts and lime."], { source: "estimate", outdated: false, values: { calories: 570, protein: 34, carbs: 71, fat: 17, saturatedFat: 4, fiber: 4, sugar: 15, sodium: 1240 } }),
   make("tacos", "Weeknight beef tacos", ["Mexican"], ["Dinner"], 4, `
     500 | g | ground beef
     2 | tsp | chili powder
@@ -104,7 +105,18 @@ const EXAMPLE: ImportedRecipe = {
   ],
   source: "Example cookbook, page 112",
   unclear: ["The size of the can of tomatoes was cut off at the edge of the page."],
+  nutrition: { source: "estimate", total: { calories: 3360, protein: 252, carbs: 72, fat: 210, saturated_fat: 78, fiber: 18, sugar: 39, sodium: 2760 } },
 };
+
+const EXAMPLE_LABEL: FoundNutrition = {
+  source: "printed",
+  per_portion: { calories: 480, protein: 28, carbs: 46, fat: 19, saturated_fat: 7, fiber: 5, sugar: 8, sodium: 690 },
+};
+const EXAMPLE_ESTIMATE: FoundNutrition = {
+  source: "estimate",
+  total: { calories: 2130, protein: 118, carbs: 186, fat: 98, saturated_fat: 41, fiber: 22, sugar: 24, sodium: 3080 },
+};
+const pause = () => new Promise((done) => setTimeout(done, 1200));
 
 export function createSampleStore(): Store {
   let recipes = RECIPES;
@@ -125,8 +137,8 @@ export function createSampleStore(): Store {
         photoPath = crypto.randomUUID();
         photos[photoPath] = URL.createObjectURL(photo.blob);
       }
-      const { name, foodTypes, mealTags, portions, ingredients, steps, source } = content;
-      const saved: Recipe = { id: existing?.id ?? crypto.randomUUID(), name, foodTypes, mealTags, portions, ingredients, steps, source, photoPath, updatedAt: "" };
+      const { name, foodTypes, mealTags, portions, ingredients, steps, source, nutrition } = content;
+      const saved: Recipe = { id: existing?.id ?? crypto.randomUUID(), name, foodTypes, mealTags, portions, ingredients, steps, source, nutrition, photoPath, updatedAt: "" };
       recipes = [...recipes.filter((r) => r.id !== saved.id), saved];
       return saved;
     },
@@ -135,8 +147,16 @@ export function createSampleStore(): Store {
     },
     photoUrls: async (paths) => Object.fromEntries(paths.map((p) => [p, photos[p]])),
     async importRecipe() {
-      await new Promise((done) => setTimeout(done, 1200));
+      await pause();
       return EXAMPLE;
+    },
+    async estimateNutrition() {
+      await pause();
+      return EXAMPLE_ESTIMATE;
+    },
+    async readLabel() {
+      await pause();
+      return EXAMPLE_LABEL;
     },
   };
 }

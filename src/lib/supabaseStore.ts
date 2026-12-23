@@ -1,8 +1,9 @@
 import { createClient, FunctionsHttpError } from "@supabase/supabase-js";
 import { supabaseKey, supabaseUrl } from "../config.ts";
 import type { ImportedRecipe } from "./imported.ts";
+import { ingredientLine, type FoundNutrition } from "./nutrition.ts";
 import { AppError, type Session, type Store } from "./store.ts";
-import type { Ingredient, Recipe } from "./types.ts";
+import type { Ingredient, Nutrition, Recipe } from "./types.ts";
 
 const BUCKET = "recipe-photos";
 const WEEK = 7 * 24 * 3600;
@@ -17,6 +18,7 @@ interface Row {
   ingredients: Ingredient[];
   steps: string[];
   source: string;
+  nutrition: Nutrition | null;
   photo_path: string | null;
   updated_at: string;
 }
@@ -30,6 +32,7 @@ const fromRow = (r: Row): Recipe => ({
   ingredients: r.ingredients,
   steps: r.steps,
   source: r.source,
+  nutrition: r.nutrition ?? null,
   photoPath: r.photo_path,
   updatedAt: r.updated_at,
 });
@@ -53,6 +56,16 @@ export function createSupabaseStore(): Store {
     const { data, error } = await db.rpc("is_member");
     if (error) throw new AppError(OFFLINE);
     return data ? { state: "ready", email } : { state: "not-member", email };
+  };
+
+  const askReader = async <T,>(body: object, what: "recipe" | "nutrition"): Promise<T> => {
+    const { data, error } = await db.functions.invoke<T>("extract-recipe", { body });
+    if (error instanceof FunctionsHttpError) {
+      const answer = (await error.context.json().catch(() => null)) as { message?: string; code?: string; detail?: string } | null;
+      throw new AppError(answer?.message ?? `The ${what} couldn't be read just now. Try again in a minute.`, answer?.code, answer?.detail);
+    }
+    if (error || !data) throw new AppError("The recipe reader couldn't be reached. Check your internet connection and try again.");
+    return data;
   };
 
   return {
@@ -121,6 +134,7 @@ export function createSupabaseStore(): Store {
         ingredients: content.ingredients,
         steps: content.steps,
         source: content.source,
+        nutrition: content.nutrition,
         photo_path: photoPath,
       };
       const query = existing
@@ -162,14 +176,8 @@ export function createSupabaseStore(): Store {
       return Object.fromEntries(Object.entries(kept).map(([p, { url }]) => [p, url]));
     },
 
-    async importRecipe(request) {
-      const { data, error } = await db.functions.invoke<{ recipe: ImportedRecipe }>("extract-recipe", { body: request });
-      if (error instanceof FunctionsHttpError) {
-        const body = (await error.context.json().catch(() => null)) as { message?: string; code?: string; detail?: string } | null;
-        throw new AppError(body?.message ?? "The recipe couldn't be read just now. Try again in a minute.", body?.code, body?.detail);
-      }
-      if (error || !data) throw new AppError("The recipe reader couldn't be reached. Check your internet connection and try again.");
-      return data.recipe;
-    },
+    estimateNutrition: async (ingredients) => (await askReader<{ nutrition: FoundNutrition }>({ ingredients: ingredients.map(ingredientLine) }, "nutrition")).nutrition,
+    readLabel: async (label) => (await askReader<{ nutrition: FoundNutrition }>({ label }, "nutrition")).nutrition,
+    importRecipe: async (request) => (await askReader<{ recipe: ImportedRecipe }>(request, "recipe")).recipe,
   };
 }

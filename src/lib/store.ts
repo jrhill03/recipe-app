@@ -1,5 +1,6 @@
 import type { ImportedRecipe } from "./imported.ts";
-import type { ImportRequest, PhotoChange, Recipe, RecipeContent } from "./types.ts";
+import type { FoundNutrition } from "./nutrition.ts";
+import type { ImportRequest, Ingredient, PhotoChange, Recipe, RecipeContent } from "./types.ts";
 
 export type Session = { state: "signed-out" } | { state: "not-member"; email: string } | { state: "ready"; email: string };
 
@@ -16,6 +17,9 @@ export interface Store {
   remove(recipe: Recipe): Promise<void>;
   /** Addresses for showing photos, by photo path. */
   photoUrls(paths: string[]): Promise<Record<string, string>>;
+  estimateNutrition(ingredients: Ingredient[]): Promise<FoundNutrition>;
+  /** Reads printed nutrition facts from a JPEG in base64. */
+  readLabel(image: string): Promise<FoundNutrition>;
   importRecipe(request: ImportRequest): Promise<ImportedRecipe>;
 }
 

@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { Kitchen } from "../App.tsx";
 import { clearDraft, loadDraft, saveDraft, type Draft } from "../lib/draft.ts";
-import { dishPhoto } from "../lib/images.ts";
+import { bookPage, dishPhoto, toBase64 } from "../lib/images.ts";
+import { fieldsFrom, NO_FIELDS, NUTRIENTS, nutritionFrom, readFields, SOURCE_TEXT, type NutritionFields } from "../lib/nutrition.ts";
 import { allTags } from "../lib/search.ts";
 import type { AppError } from "../lib/store.ts";
-import { DEFAULT_FOOD_TYPES, DEFAULT_MEALS, type Ingredient, type PhotoChange, type Recipe, type RecipeContent } from "../lib/types.ts";
+import { DEFAULT_FOOD_TYPES, DEFAULT_MEALS, type Ingredient, type Nutrition, type PhotoChange, type Recipe, type RecipeContent } from "../lib/types.ts";
 import { amountInput, canonicalUnit, meatInGrams, parseAmount, showAmount, UNIT_CHOICES } from "../lib/units.ts";
-import { Chip, Confirm, Icon, IconButton, PhotoButton } from "../ui/bits.tsx";
+import { Chip, Confirm, Icon, IconButton, PhotoButton, Problem } from "../ui/bits.tsx";
 
 interface Row {
   key: number;
@@ -33,7 +34,7 @@ function toIngredient(row: Row): Ingredient {
   return { amount, amountMax, unit: canonicalUnit(row.unit), item: row.item.trim(), note: row.note.trim() };
 }
 
-const BLANK: RecipeContent = { name: "", foodTypes: [], mealTags: [], portions: 4, ingredients: [], steps: [], source: "" };
+const BLANK: RecipeContent = { name: "", foodTypes: [], mealTags: [], portions: 4, ingredients: [], steps: [], source: "", nutrition: null };
 
 function moveUp<T>(list: T[], i: number): T[] {
   const copy = [...list];
@@ -78,6 +79,9 @@ export function Editor({ kitchen, recipe }: { kitchen: Kitchen; recipe: Recipe |
   const [rows, setRows] = useState(() => (start.ingredients.length ? start.ingredients.map((ing, i) => toRow(ing, restored?.written?.[i])) : [blankRow(), blankRow(), blankRow()]));
   const [steps, setSteps] = useState(() => (start.steps.length ? start.steps.map((text) => ({ key: nextKey++, text })) : [blankStep()]));
   const [source, setSource] = useState(start.source);
+  const [facts, setFacts] = useState<NutritionFields | null>(() => (start.nutrition ? fieldsFrom(start.nutrition) : null));
+  const [working, setWorking] = useState<"" | "estimate" | "label">("");
+  const [factsProblem, setFactsProblem] = useState({ message: "", detail: "" });
   const [photo, setPhoto] = useState<PhotoChange>({ type: "keep" });
   const [preview, setPreview] = useState("");
 
@@ -86,6 +90,16 @@ export function Editor({ kitchen, recipe }: { kitchen: Kitchen; recipe: Recipe |
   const [problems, setProblems] = useState<string[]>([]);
   const [conflict, setConflict] = useState(false);
   const focusKey = useRef(0);
+
+  // An estimate only fits the ingredients and portions it was made from.
+  const basis = JSON.stringify([Number(portions), rows.map(toIngredient).filter((i) => i.item).map((i) => [i.amount, i.amountMax, i.unit, i.item])]);
+  const [estimatedFrom, setEstimatedFrom] = useState(basis);
+  const readFacts = (): Nutrition | null => {
+    const values = facts && readFields(facts.text);
+    if (!facts || !values) return null;
+    return { source: facts.source, outdated: facts.source === "estimate" && (facts.outdated || basis !== estimatedFrom), values };
+  };
+  const nutrition = readFacts();
 
   // Keep the unsaved recipe in the browser as it is typed.
   const content: RecipeContent = {
@@ -96,6 +110,7 @@ export function Editor({ kitchen, recipe }: { kitchen: Kitchen; recipe: Recipe |
     ingredients: rows.map(toIngredient),
     steps: steps.map((s) => s.text),
     source,
+    nutrition,
   };
   const snapshot = JSON.stringify(content);
   const [first] = useState(snapshot);
@@ -131,13 +146,16 @@ export function Editor({ kitchen, recipe }: { kitchen: Kitchen; recipe: Recipe |
     for (const r of kept) if (!parseAmount(r.amount)) wrong.push(`"${r.amount}" isn't an amount the app can adjust. Use something like 2, 1 1/2 or 2-3, and put words in the note.`);
     const cooked = steps.map((s) => s.text.trim()).filter(Boolean);
     if (!cooked.length) wrong.push("Add at least one cooking step.");
+    for (const { key, label } of NUTRIENTS) {
+      if (facts?.text[key].trim() && readFields({ ...NO_FIELDS, [key]: facts.text[key] }) === null) wrong.push(`${label} must be a number, or empty.`);
+    }
     setProblems(wrong);
     setConflict(false);
     if (wrong.length) return;
 
     setBusy(true);
     try {
-      const saved = await kitchen.save(existing, { name: name.trim(), foodTypes, mealTags, portions: count, ingredients: kept.map(toIngredient), steps: cooked, source: source.trim() }, photo);
+      const saved = await kitchen.save(existing, { name: name.trim(), foodTypes, mealTags, portions: count, ingredients: kept.map(toIngredient), steps: cooked, source: source.trim(), nutrition }, photo);
       leave(`#recipe-${saved.id}`);
     } catch (e) {
       const error = e as AppError;
@@ -156,6 +174,25 @@ export function Editor({ kitchen, recipe }: { kitchen: Kitchen; recipe: Recipe |
       setProblems([(e as Error).message]);
       setBusy(false);
     }
+  };
+
+  const findFacts = async (how: "estimate" | "label", photo?: File) => {
+    const ingredients = rows.map(toIngredient).filter((i) => i.item);
+    const count = Number(portions);
+    setFactsProblem({ message: "", detail: "" });
+    if (how === "estimate" && (!ingredients.length || !Number.isInteger(count) || count < 1)) {
+      return setFactsProblem({ message: "Fill in the ingredients and the number of portions first.", detail: "" });
+    }
+    setWorking(how);
+    try {
+      const found = photo ? await kitchen.store.readLabel(await toBase64(await bookPage(photo))) : await kitchen.store.estimateNutrition(ingredients);
+      setFacts(fieldsFrom(nutritionFrom(found, count)));
+      setEstimatedFrom(basis);
+    } catch (e) {
+      const error = e as AppError;
+      setFactsProblem({ message: error.message, detail: error.detail ?? "" });
+    }
+    setWorking("");
   };
 
   const setRow = (key: number, change: Partial<Row>) => setRows((all) => all.map((r) => (r.key === key ? { ...r, ...change } : r)));
@@ -280,6 +317,38 @@ export function Editor({ kitchen, recipe }: { kitchen: Kitchen; recipe: Recipe |
           <button type="button" className="button" onClick={addStep}><Icon name="plus" />Add step</button>
         </fieldset>
 
+        <fieldset className="facts">
+          <legend>Nutrition per portion</legend>
+          {facts ? (
+            <>
+              <p className={nutrition?.outdated ? "problem" : "quiet"}>{nutrition?.outdated ? "The ingredients or portions changed after this estimate." : SOURCE_TEXT[facts.source]}</p>
+              <div className="fact-fields">
+                {NUTRIENTS.map(({ key, label, unit }) => (
+                  <label className="field" key={key}>
+                    <span>{label} <small>{unit}</small></span>
+                    <input
+                      inputMode="decimal"
+                      disabled={Boolean(working)}
+                      value={facts.text[key]}
+                      onChange={(e) => setFacts({ ...facts, source: facts.source === "printed" ? "printed" : "typed", text: { ...facts.text, [key]: e.target.value } })}
+                      onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
+                    />
+                  </label>
+                ))}
+              </div>
+            </>
+          ) : <p className="quiet">Optional. Estimate it from the ingredients above, or take a photo of printed nutrition facts.</p>}
+          <div className="actions">
+            <button type="button" className="button" disabled={Boolean(working)} onClick={() => void findFacts("estimate")}>{working === "estimate" ? "Estimating…" : facts ? "Estimate again" : "Estimate it"}</button>
+            <PhotoButton camera disabled={Boolean(working)} onPick={([file]) => void findFacts("label", file)}>{working === "label" ? "Reading…" : "Scan facts"}</PhotoButton>
+            {facts
+              ? <button type="button" className="link danger" disabled={Boolean(working)} onClick={() => setFacts(null)}>Remove</button>
+              : <button type="button" className="link" disabled={Boolean(working)} onClick={() => setFacts({ source: "typed", outdated: false, text: NO_FIELDS })}>Type it in</button>}
+          </div>
+          <Problem>{factsProblem.message}</Problem>
+          {factsProblem.detail && <small className="detail">{factsProblem.detail}</small>}
+        </fieldset>
+
         <label className="field">
           Where it's from
           <input placeholder="Book and page, or web address" value={source} onChange={(e) => setSource(e.target.value)} onKeyDown={(e) => e.key === "Enter" && e.preventDefault()} />
@@ -288,7 +357,7 @@ export function Editor({ kitchen, recipe }: { kitchen: Kitchen; recipe: Recipe |
         <div className="save-bar">
           {problems.length > 0 && <div className="problem" role="alert">{problems.map((p) => <p key={p}>{p}</p>)}</div>}
           {conflict && <button type="button" className="button wide" disabled={busy} onClick={() => void saveOverNewer()}>Save my version anyway</button>}
-          <button className="button primary wide" disabled={busy}>{busy ? "Saving…" : "Save recipe"}</button>
+          <button className="button primary wide" disabled={busy || Boolean(working)}>{busy ? "Saving…" : "Save recipe"}</button>
         </div>
       </form>
 

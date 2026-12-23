@@ -3,7 +3,7 @@ import { allTags, searchRecipes, usesIngredient, type Search } from "../src/lib/
 import type { Recipe } from "../src/lib/types.ts";
 
 const recipe = (name: string, foodTypes: string[], mealTags: string[], items: string[]): Recipe => ({
-  id: name, name, foodTypes, mealTags, portions: 4, steps: ["Cook"], source: "", photoPath: null, updatedAt: "",
+  id: name, name, foodTypes, mealTags, portions: 4, steps: ["Cook"], source: "", nutrition: null, photoPath: null, updatedAt: "",
   ingredients: items.map((item) => ({ amount: 1, amountMax: null, unit: "", item, note: "" })),
 });
 const all = [

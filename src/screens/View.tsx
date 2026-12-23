@@ -1,9 +1,12 @@
 import { useState } from "react";
 import type { Kitchen } from "../App.tsx";
 import { dishPhoto } from "../lib/images.ts";
+import { nutritionFrom } from "../lib/nutrition.ts";
+import type { AppError } from "../lib/store.ts";
 import type { Recipe } from "../lib/types.ts";
 import { showAmount } from "../lib/units.ts";
 import { Confirm, Icon, IconButton, PhotoButton, Problem } from "../ui/bits.tsx";
+import { NutritionFacts } from "../ui/NutritionFacts.tsx";
 import { Dish } from "../ui/Dish.tsx";
 
 function Source({ text }: { text: string }) {
@@ -20,6 +23,8 @@ export function View({ kitchen, recipe }: { kitchen: Kitchen; recipe: Recipe }) 
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
+  const [estimating, setEstimating] = useState(false);
+  const [estimateProblem, setEstimateProblem] = useState({ message: "", detail: "" });
   const url = kitchen.photoUrl(recipe);
   const factor = portions / recipe.portions;
 
@@ -32,6 +37,19 @@ export function View({ kitchen, recipe }: { kitchen: Kitchen; recipe: Recipe }) 
       setProblem((e as Error).message);
     }
     setBusy(false);
+  };
+
+  const estimate = async () => {
+    setEstimating(true);
+    setEstimateProblem({ message: "", detail: "" });
+    try {
+      const nutrition = nutritionFrom(await kitchen.store.estimateNutrition(recipe.ingredients), recipe.portions);
+      await kitchen.save(recipe, { ...recipe, nutrition }, { type: "keep" });
+    } catch (e) {
+      const error = e as AppError;
+      setEstimateProblem({ message: error.message, detail: error.detail ?? "" });
+    }
+    setEstimating(false);
   };
 
   return (
@@ -75,6 +93,17 @@ export function View({ kitchen, recipe }: { kitchen: Kitchen; recipe: Recipe }) 
         <h2 id="steps">Steps</h2>
         <ol>{recipe.steps.map((step, i) => <li key={i}>{step}</li>)}</ol>
         {portions !== recipe.portions && <p className="quiet">Amounts and times written inside the steps are for {recipe.portions} portions.</p>}
+        <div className="nutrition">
+          <h2>Nutrition per portion</h2>
+          {recipe.nutrition ? <NutritionFacts nutrition={recipe.nutrition} /> : <p className="quiet">Not added yet.</p>}
+          {(!recipe.nutrition || recipe.nutrition.outdated) && (
+            <button type="button" className="button" disabled={estimating || busy} onClick={() => void estimate()}>
+              {estimating ? "Estimating…" : recipe.nutrition ? "Estimate again" : "Estimate from the ingredients"}
+            </button>
+          )}
+          <Problem>{estimateProblem.message}</Problem>
+          {estimateProblem.detail && <small className="detail">{estimateProblem.detail}</small>}
+        </div>
         {recipe.source && <Source text={recipe.source} />}
         <button type="button" className="link danger" onClick={() => setAsking(true)}>Delete this recipe</button>
       </section>

@@ -7,6 +7,25 @@ export interface Ingredient {
   note: string;
 }
 
+/** For one portion. Calories are kcal, sodium is mg, and the rest are g. Null means not known. */
+export interface NutritionValues {
+  calories: number | null;
+  protein: number | null;
+  carbs: number | null;
+  fat: number | null;
+  saturatedFat: number | null;
+  fiber: number | null;
+  sugar: number | null;
+  sodium: number | null;
+}
+
+export interface Nutrition {
+  source: "printed" | "estimate" | "typed";
+  /** The ingredients or portions changed after this was estimated. */
+  outdated: boolean;
+  values: NutritionValues;
+}
+
 export interface RecipeContent {
   name: string;
   foodTypes: string[];
@@ -15,6 +34,7 @@ export interface RecipeContent {
   ingredients: Ingredient[];
   steps: string[];
   source: string;
+  nutrition: Nutrition | null;
 }
 
 export interface Recipe extends RecipeContent {
